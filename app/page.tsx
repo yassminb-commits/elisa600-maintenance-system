@@ -126,8 +126,15 @@ export default function Page() {
   // Form states for new ELISA 600 record
   const [serialNumber, setSerialNumber] = useState('EL600-');
   const [facility, setFacility] = useState('');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [type, setType] = useState<MaintenanceType>('Correctif (Panne)');
+  const [date, setDate] = useState('');
+
+useEffect(() => {
+  setDate(new Date().toISOString().slice(0, 10));
+}, []);
+
+useEffect(() => {
+  setDate(new Date().toISOString().slice(0, 10));
+}, []);  const [type, setType] = useState<MaintenanceType>('Correctif (Panne)');
   const [priority, setPriority] = useState<PriorityLevel>('Normale');
   const [status, setStatus] = useState<RecordStatus>('En cours');
   const [symptomOrTask, setSymptomOrTask] = useState('');
