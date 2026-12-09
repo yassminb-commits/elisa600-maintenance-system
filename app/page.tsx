@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import GuidesPanel from './GuidesPanel';
 import {
   Chart,
   BarController,
   LineController,
-  DoughnutController,
+  PieController,
   BarElement,
   LineElement,
   ArcElement,
@@ -48,7 +49,7 @@ import {
 Chart.register(
   BarController,
   LineController,
-  DoughnutController,
+  PieController,
   BarElement,
   LineElement,
   ArcElement,
@@ -62,7 +63,9 @@ Chart.register(
 );
 
 const STORAGE_KEY = 'medizin_elisa600_gmao_full_v1';
+const RESPONSIBLES_STORAGE_KEY = 'medizin_elisa600_responsibles_v1';
 const MONTHS_FR = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+const DEFAULT_RESPONSIBLES = ['M. Ben Ali', 'S. Trabelsi', 'A. Mansouri'];
 
 type ViewId =
   | 'accueil'
@@ -93,6 +96,7 @@ interface PanneActive {
   date: string;
   cause: string;
   gravite: Gravite;
+  responsable: string;
   desc: string;
   statut: 'En cours';
 }
@@ -155,7 +159,18 @@ interface ChatMessage {
 }
 
 function toIsoDate(d: Date): string {
-  return d.toISOString().split('T')[0];
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function nextId(prefix: string, ids: string[], base: number): string {
+  const max = ids.reduce((acc, id) => {
+    const n = parseInt(id.replace(`${prefix}-`, ''), 10);
+    return Number.isFinite(n) && n > acc ? n : acc;
+  }, base);
+  return `${prefix}-${max + 1}`;
 }
 
 function addDaysIso(baseDate: Date, days: number): string {
@@ -175,9 +190,9 @@ function getDefaultState(refDate: Date): AppState {
       { id: 'EQ-5', nom: 'elisa 600 — Bloc Opératoire', sn: 'SN-E600-05', service: 'Bloc Opératoire', dateMiseEnService: `${y - 1}-08-01`, intervalleJours: 180, etat: 'Opérationnel' },
     ],
     pannesActives: [
-      { id: 'P-116', equipSn: 'SN-E600-02', date: addDaysIso(refDate, -2), cause: "Cellule d'oxygène (O₂)", gravite: 'Urgente', desc: 'Alarme FiO2 hors plage — calibration impossible', statut: 'En cours' },
-      { id: 'P-117', equipSn: 'SN-E600-04', date: addDaysIso(refDate, -5), cause: 'Capteur de débit', gravite: 'Haute', desc: 'Erreur débit expiratoire intermittent', statut: 'En cours' },
-      { id: 'P-118', equipSn: 'SN-E600-01', date: addDaysIso(refDate, -1), cause: 'Capteur de pression', gravite: 'Urgente', desc: 'Dérive capteur pression inspiratoire', statut: 'En cours' },
+      { id: 'P-116', equipSn: 'SN-E600-02', date: addDaysIso(refDate, -2), cause: "Cellule d'oxygène (O₂)", gravite: 'Urgente', responsable: 'M. Ben Ali', desc: 'Alarme FiO2 hors plage — calibration impossible', statut: 'En cours' },
+      { id: 'P-117', equipSn: 'SN-E600-04', date: addDaysIso(refDate, -5), cause: 'Capteur de débit', gravite: 'Haute', responsable: 'S. Trabelsi', desc: 'Erreur débit expiratoire intermittent', statut: 'En cours' },
+      { id: 'P-118', equipSn: 'SN-E600-01', date: addDaysIso(refDate, -1), cause: 'Capteur de pression', gravite: 'Urgente', responsable: 'A. Mansouri', desc: 'Dérive capteur pression inspiratoire', statut: 'En cours' },
     ],
     pannesHistorique: [
       { id: 'P-101', equipSn: 'SN-E600-01', datePanne: `${y}-01-12`, dateRealisation: `${y}-01-13`, cause: "Cellule d'oxygène (O₂)", action: 'Remplacement cellule O₂ + calibration 21%/100%', statut: 'Clôturée' },
@@ -334,7 +349,8 @@ const MLEngine = (() => {
           best = i;
         }
       });
-      const conf = bestScore <= 0.02 ? 62 : Math.min(98, Math.round(72 + Math.min(bestScore, 0.7) * 38));
+      if (bestScore < 0.1) return { item: null, conf: 0 };
+      const conf = Math.min(98, Math.round(72 + Math.min(bestScore, 0.7) * 38));
       return { item: ML_KB[best], conf };
     },
   };
@@ -443,12 +459,18 @@ export default function MedizinElisa600GmaoPage() {
   // Dashboard filters
   const [dashPeriod, setDashPeriod] = useState<'all' | '6m' | '3m'>('all');
   const [dashEquip, setDashEquip] = useState('');
-  const [donutFilterTrigger, setDonutFilterTrigger] = useState(0);
+  const [pieFilterTrigger, setPieFilterTrigger] = useState(0);
+
+  // Dynamic liste responsible
+  const [responsibles, setResponsibles] = useState<string[]>(DEFAULT_RESPONSIBLES);
+  const [showAddResponsible, setShowAddResponsible] = useState(false);
+  const [newResponsibleName, setNewResponsibleName] = useState('');
 
   // Registre add form
   const [panneEquip, setPanneEquip] = useState('');
   const [panneCause, setPanneCause] = useState("Cellule d'oxygène (O₂)");
   const [panneGravite, setPanneGravite] = useState<Gravite>('Normale');
+  const [panneResponsable, setPanneResponsable] = useState(DEFAULT_RESPONSIBLES[0]);
   const [panneDate, setPanneDate] = useState('');
   const [panneDesc, setPanneDesc] = useState('');
 
@@ -491,7 +513,7 @@ export default function MedizinElisa600GmaoPage() {
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
 
   // Assistant ML & gallery
-  const [galleryTab, setGalleryTab] = useState<'kits' | 'parts'>('kits');
+  const [galleryTab, setGalleryTab] = useState<'kits' | 'parts' | 'guides'>('kits');
   const [chatInput, setChatInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([
     { id: 1, isUser: false, text: 'Assistant ELISA 600 prêt. Décrivez une alarme ou cliquez sur un composant dans la galerie à droite.' },
@@ -502,7 +524,7 @@ export default function MedizinElisa600GmaoPage() {
 
   // Chart canvas refs & instances
   const pannesMoisCanvas = useRef<HTMLCanvasElement | null>(null);
-  const causesDonutCanvas = useRef<HTMLCanvasElement | null>(null);
+  const causesPieCanvas = useRef<HTMLCanvasElement | null>(null);
   const declResCanvas = useRef<HTMLCanvasElement | null>(null);
   const prevCountdownCanvas = useRef<HTMLCanvasElement | null>(null);
   const chartInstances = useRef<Record<string, Chart | null>>({});
@@ -513,6 +535,23 @@ export default function MedizinElisa600GmaoPage() {
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 2800);
+  };
+
+  const handleAddResponsible = () => {
+    const clean = newResponsibleName.trim();
+    if (!clean) return;
+    const existing = responsibles.find((r) => r.toLowerCase() === clean.toLowerCase());
+    const nextList = existing ? responsibles : [...responsibles, clean];
+    setResponsibles(nextList);
+    setPanneResponsable(existing || clean);
+    setNewResponsibleName('');
+    setShowAddResponsible(false);
+    try {
+      window.localStorage.setItem(RESPONSIBLES_STORAGE_KEY, JSON.stringify(nextList));
+    } catch {
+      // Ignore storage errors
+    }
+    showToast(`Responsable "${existing || clean}" sélectionné.`);
   };
 
   useEffect(() => {
@@ -526,12 +565,34 @@ export default function MedizinElisa600GmaoPage() {
     setResolveDate(iso);
     setOtEcheance(addDaysIso(clientNow, 3));
 
+    let loadedResponsibles = DEFAULT_RESPONSIBLES;
+    try {
+      const savedResp = window.localStorage.getItem(RESPONSIBLES_STORAGE_KEY);
+      if (savedResp) {
+        const parsedResp = JSON.parse(savedResp) as string[];
+        if (Array.isArray(parsedResp) && parsedResp.length > 0) {
+          loadedResponsibles = parsedResp;
+          setResponsibles(parsedResp);
+          setPanneResponsable(parsedResp[0]);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as AppState;
-        setAppState(parsed);
-        const firstSn = parsed.equipements[0]?.sn || '';
+        const normalized: AppState = {
+          ...parsed,
+          pannesActives: (parsed.pannesActives || []).map((p) => ({
+            ...p,
+            responsable: p.responsable || loadedResponsibles[0],
+          })),
+        };
+        setAppState(normalized);
+        const firstSn = normalized.equipements[0]?.sn || '';
         setPanneEquip(firstSn);
         setPrevEquip(firstSn);
         setOtEquip(firstSn);
@@ -586,8 +647,9 @@ export default function MedizinElisa600GmaoPage() {
         .sort((a, b) => new Date(b.dateRealisation).getTime() - new Date(a.dateRealisation).getTime());
       const lastDate = logs.length ? logs[0].dateRealisation : eq.dateMiseEnService;
       const interval = Number(eq.intervalleJours) || 180;
-      const nextDate = addDaysIso(new Date(lastDate), interval);
-      const diffDays = Math.ceil((new Date(nextDate).getTime() - refDate.getTime()) / (1000 * 60 * 60 * 24));
+      const nextDate = addDaysIso(new Date(lastDate + 'T00:00:00'), interval);
+      const today0 = new Date(toIsoDate(refDate) + 'T00:00:00');
+      const diffDays = Math.round((new Date(nextDate + 'T00:00:00').getTime() - today0.getTime()) / 86400000);
       return { eq, lastDate, nextDate, diffDays };
     });
 
@@ -603,8 +665,10 @@ export default function MedizinElisa600GmaoPage() {
     if (chartInstances.current.pannesMois) chartInstances.current.pannesMois.destroy();
     if (pannesMoisCanvas.current) {
       const monthly = new Array(12).fill(0);
+      const curYear = String(nowDate.getFullYear());
       allPannes.forEach((p) => {
-        const m = new Date(p.dateRef).getMonth();
+        if (p.dateRef.slice(0, 4) !== curYear) return;
+        const m = Number(p.dateRef.slice(5, 7)) - 1;
         if (m >= 0 && m < 12) monthly[m]++;
       });
       chartInstances.current.pannesMois = new Chart(pannesMoisCanvas.current, {
@@ -649,8 +713,9 @@ export default function MedizinElisa600GmaoPage() {
       });
     }
 
-    if (chartInstances.current.causesDonut) chartInstances.current.causesDonut.destroy();
-    if (causesDonutCanvas.current) {
+    // Full circle Pie Chart (matching reference image)
+    if (chartInstances.current.causesPie) chartInstances.current.causesPie.destroy();
+    if (causesPieCanvas.current) {
       let list = allPannes;
       if (dashEquip) list = list.filter((p) => p.equipSn === dashEquip);
       if (dashPeriod === '6m') list = list.filter((p) => p.dateRef >= addDaysIso(nowDate, -180));
@@ -667,30 +732,37 @@ export default function MedizinElisa600GmaoPage() {
         if (groups[p.cause] !== undefined) groups[p.cause]++;
         else groups['Autres']++;
       });
-      const colors = ['#9EC947', '#1e293b', '#E85D4A', '#F4A63B', '#0d9488'];
+      const colors = ['#d9463e', '#2e8b57', '#1d6fa5', '#f5b942', '#0d9488'];
       const data = Object.values(groups);
       const total = data.reduce((a, b) => a + b, 0);
 
-      chartInstances.current.causesDonut = new Chart(causesDonutCanvas.current, {
-        type: 'doughnut',
+      chartInstances.current.causesPie = new Chart(causesPieCanvas.current, {
+        type: 'pie',
         plugins: [ChartDataLabels],
         data: {
           labels: Object.keys(groups),
-          datasets: [{ data, backgroundColor: colors, borderWidth: 2, borderColor: '#ffffff' }],
+          datasets: [
+            {
+              data,
+              backgroundColor: colors,
+              borderWidth: 2,
+              borderColor: '#ffffff',
+            },
+          ],
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          cutout: '50%',
+          layout: { padding: 12 },
           plugins: {
             legend: { display: false },
             datalabels: {
               color: '#ffffff',
-              font: { weight: 'bold', size: 10 },
+              font: { weight: 'bold', size: 11 },
               formatter: (val: number) => {
                 if (!total || !val) return '';
                 const pct = Math.round((val / total) * 100);
-                return pct >= 8 ? pct + '%' : '';
+                return pct >= 5 ? pct + '%' : '';
               },
             },
           },
@@ -702,16 +774,18 @@ export default function MedizinElisa600GmaoPage() {
     if (declResCanvas.current) {
       const decl = new Array(12).fill(0);
       const res = new Array(12).fill(0);
+      const yr = String(nowDate.getFullYear());
+      const monthOf = (iso: string) => (iso.slice(0, 4) === yr ? Number(iso.slice(5, 7)) - 1 : -1);
       appState.pannesActives.forEach((p) => {
-        const m = new Date(p.date).getMonth();
+        const m = monthOf(p.date);
         if (m >= 0) decl[m]++;
       });
-      appState.pannesHistorique.forEach((p) => {
-        const m1 = new Date(p.datePanne).getMonth();
-        if (m1 >= 0) decl[m1]++;
-        const m2 = new Date(p.dateRealisation).getMonth();
-        if (m2 >= 0) res[m2]++;
-      });
+appState.pannesHistorique.forEach((p) => {
+  const m1 = monthOf(p.datePanne);
+  if (m1 >= 0) decl[m1]++;
+  const m2 = monthOf(p.dateRealisation);
+  if (m2 >= 0) res[m2]++;
+});
       chartInstances.current.declRes = new Chart(declResCanvas.current, {
         type: 'line',
         data: {
@@ -752,14 +826,14 @@ export default function MedizinElisa600GmaoPage() {
     }
 
     return () => {
-      ['pannesMois', 'causesDonut', 'declRes'].forEach((k) => {
+      ['pannesMois', 'causesPie', 'declRes'].forEach((k) => {
         if (chartInstances.current[k]) {
           chartInstances.current[k]?.destroy();
           chartInstances.current[k] = null;
         }
       });
     };
-  }, [appState, nowDate, activeView, dashPeriod, dashEquip, donutFilterTrigger]);
+  }, [appState, nowDate, activeView, dashPeriod, dashEquip, pieFilterTrigger]);
 
   // Render Preventif Countdown Chart
   useEffect(() => {
@@ -814,8 +888,7 @@ export default function MedizinElisa600GmaoPage() {
     ...appState.pannesHistorique.map((p) => ({ ...p, dateRef: p.datePanne })),
   ];
   const totalPannes = allPannes.length;
-  const curMonth = nowDate.getMonth();
-  const pannesCeMois = allPannes.filter((p) => new Date(p.dateRef).getMonth() === curMonth).length;
+  const pannesCeMois = allPannes.filter((p) => p.dateRef.startsWith(todayIso.slice(0, 7))).length;
   const prevInfos = getEquipmentNextPrevInfo(appState, nowDate);
   const okCount = prevInfos.filter((i) => i.diffDays >= 0).length;
   const okPct = prevInfos.length ? Math.round((okCount / prevInfos.length) * 100) : 100;
@@ -825,26 +898,26 @@ export default function MedizinElisa600GmaoPage() {
   const sortedCauses = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   const tauxRes = totalPannes ? Math.round((appState.pannesHistorique.length / totalPannes) * 100) : 100;
 
-  // Donut legend data
-  let donutList = allPannes;
-  if (dashEquip) donutList = donutList.filter((p) => p.equipSn === dashEquip);
-  if (dashPeriod === '6m') donutList = donutList.filter((p) => p.dateRef >= addDaysIso(nowDate, -180));
-  else if (dashPeriod === '3m') donutList = donutList.filter((p) => p.dateRef >= addDaysIso(nowDate, -90));
-  const donutGroups: Record<string, number> = {
+  // Pie legend data
+  let pieList = allPannes;
+  if (dashEquip) pieList = pieList.filter((p) => p.equipSn === dashEquip);
+  if (dashPeriod === '6m') pieList = pieList.filter((p) => p.dateRef >= addDaysIso(nowDate, -180));
+  else if (dashPeriod === '3m') pieList = pieList.filter((p) => p.dateRef >= addDaysIso(nowDate, -90));
+  const pieGroups: Record<string, number> = {
     "Cellule d'oxygène (O₂)": 0,
     'Capteur de débit': 0,
     'Capteur de pression': 0,
     'Valve expiratoire': 0,
     Autres: 0,
   };
-  donutList.forEach((p) => {
-    if (donutGroups[p.cause] !== undefined) donutGroups[p.cause]++;
-    else donutGroups['Autres']++;
+  pieList.forEach((p) => {
+    if (pieGroups[p.cause] !== undefined) pieGroups[p.cause]++;
+    else pieGroups['Autres']++;
   });
-  const donutLabels = Object.keys(donutGroups);
-  const donutValues = Object.values(donutGroups);
-  const donutTotal = donutValues.reduce((a, b) => a + b, 0);
-  const donutColors = ['#9EC947', '#1e293b', '#E85D4A', '#F4A63B', '#0d9488'];
+  const pieLabels = Object.keys(pieGroups);
+  const pieValues = Object.values(pieGroups);
+  const pieTotal = pieValues.reduce((a, b) => a + b, 0);
+  const pieColors = ['#d9463e', '#2e8b57', '#1d6fa5', '#f5b942', '#0d9488'];
 
   const confirmDelete = () => {
     if (!pendingDelete || !nowDate) return;
@@ -866,8 +939,34 @@ export default function MedizinElisa600GmaoPage() {
     }
 
     updateState((prev) => {
-      if (entityType === 'panneActive') return { ...prev, pannesActives: prev.pannesActives.filter((x) => x.id !== id) };
-      if (entityType === 'equipement') return { ...prev, equipements: prev.equipements.filter((x) => x.id !== id) };
+      if (entityType === 'panneActive') {
+  const target = prev.pannesActives.find((x) => x.id === id);
+  const remaining = prev.pannesActives.filter((x) => x.id !== id);
+  const stillBroken = target ? remaining.some((x) => x.equipSn === target.equipSn) : true;
+  return {
+    ...prev,
+    pannesActives: remaining,
+    equipements:
+      target && !stillBroken
+        ? prev.equipements.map((eq) =>
+            eq.sn === target.equipSn && eq.etat === 'En panne' ? { ...eq, etat: 'Opérationnel' } : eq
+          )
+        : prev.equipements,
+  };
+}
+if (entityType === 'equipement') {
+  const target = prev.equipements.find((x) => x.id === id);
+  if (!target) return prev;
+  const sn = target.sn;
+  return {
+    ...prev,
+    equipements: prev.equipements.filter((x) => x.id !== id),
+    pannesActives: prev.pannesActives.filter((x) => x.equipSn !== sn),
+    pannesHistorique: prev.pannesHistorique.filter((x) => x.equipSn !== sn),
+    preventifRealise: prev.preventifRealise.filter((x) => x.equipSn !== sn),
+    ordresTravail: prev.ordresTravail.filter((x) => x.equipSn !== sn),
+  };
+}
       if (entityType === 'historique') return { ...prev, pannesHistorique: prev.pannesHistorique.filter((x) => x.id !== id) };
       if (entityType === 'preventif') return { ...prev, preventifRealise: prev.preventifRealise.filter((x) => x.id !== id) };
       if (entityType === 'ot') return { ...prev, ordresTravail: prev.ordresTravail.filter((x) => x.id !== id) };
@@ -886,7 +985,13 @@ export default function MedizinElisa600GmaoPage() {
     setTimeout(() => {
       setMessages((prev) => [
         ...prev,
-        { id: Date.now() + Math.random(), isUser: false, item, conf },
+        item
+        ? { id: Date.now() + Math.random(), isUser: false, item, conf }
+        : {
+          id: Date.now() + Math.random(),
+          isUser: false,
+          text: "Je n'ai pas reconnu cette alarme. Essayez avec des mots-clés comme : FiO2, capteur de débit, capteur de pression, fuite valve, batterie, kit 1 an.",
+        },
       ]);
     }, 120);
   };
@@ -919,8 +1024,8 @@ export default function MedizinElisa600GmaoPage() {
   });
 
   return (
-    <div className="min-h-screen bg-[#f3f6f1] text-slate-800 flex flex-col max-w-[1600px] mx-auto px-3 sm:px-5 pt-3 pb-4 gap-3">
-      {/* FRONT HEADER + GREEN HERO BANNER MATCHING SCREENSHOT */}
+    <div className="min-h-screen bg-[#f3f6f1] text-slate-800 flex flex-col max-w-7xl mx-auto px-3 sm:px-5 pt-3 pb-4 gap-3">
+      {/* FRONT HEADER + GREEN HERO BANNER */}
       <header className="shrink-0 flex flex-col gap-2.5">
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1004,7 +1109,7 @@ export default function MedizinElisa600GmaoPage() {
           </div>
         </div>
 
-        {/* NAVIGATION BAR (ACCUEIL ELISA 600 + ALL NEW TABS) */}
+        {/* NAVIGATION BAR */}
         <nav className="bg-white rounded-xl border border-slate-200 shadow-sm px-2 py-1.5 flex items-center overflow-x-auto gap-1">
           {(
             [
@@ -1048,7 +1153,7 @@ export default function MedizinElisa600GmaoPage() {
 
       {/* MAIN VIEWPORT */}
       <main className="flex-1 min-h-0 flex flex-col">
-        {/* VIEW 0: ACCUEIL ELISA 600 (WITH ACCÈS RAPIDE) */}
+        {/* VIEW 0: ACCUEIL ELISA 600 */}
         {activeView === 'accueil' && (
           <section className="space-y-3">
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-l-8 border-l-[#9EC947]">
@@ -1081,7 +1186,6 @@ export default function MedizinElisa600GmaoPage() {
               </div>
             </div>
 
-            {/* ACCÈS RAPIDE SECTION */}
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
@@ -1102,7 +1206,7 @@ export default function MedizinElisa600GmaoPage() {
                 <button
                   type="button"
                   onClick={() => setActiveView('registre')}
-                  className="text-left rounded-xl border border-slate-200 hover:border-[#9EC947] bg-slate-50/60 hover:bg-lime-50/40 p-3.5 transition-all group"
+                  className="text-left rounded-xl border border-slate-200 hover:border-[#9EC947] bg-slate-50/60 hover:bg-lime-50/40 p-3.5 transition-all"
                 >
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
@@ -1196,7 +1300,7 @@ export default function MedizinElisa600GmaoPage() {
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
                       <Wrench className="w-4 h-4 text-[#65a30d]" />
-                      Assistant & Diagnostic
+                      Assistant &amp; Diagnostic
                     </span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-900">
                       Guide de maintenance
@@ -1258,7 +1362,7 @@ export default function MedizinElisa600GmaoPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_1.6fr] gap-3">
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col">
                 <div className="flex items-center justify-between mb-2">
                   <h2 className="text-xs sm:text-sm font-bold text-slate-900">Total de pannes par mois</h2>
@@ -1305,7 +1409,7 @@ export default function MedizinElisa600GmaoPage() {
                     </select>
                     <button
                       type="button"
-                      onClick={() => setDonutFilterTrigger((n) => n + 1)}
+                      onClick={() => setPieFilterTrigger((n) => n + 1)}
                       className="text-[11px] font-bold px-2.5 py-1 rounded bg-[#9EC947] hover:brightness-95 text-slate-900 transition-colors"
                     >
                       Appliquer
@@ -1313,17 +1417,17 @@ export default function MedizinElisa600GmaoPage() {
                   </div>
                 </div>
 
-                <div className="flex-1 flex items-center gap-3 min-h-[200px]">
-                  <div className="w-[56%] h-48 relative">
-                    <canvas ref={causesDonutCanvas} />
+                <div className="flex-1 flex flex-col sm:flex-row items-center gap-3 min-h-[220px]">
+                  <div className="w-full sm:w-[58%] h-56 sm:h-60 relative flex items-center justify-center">
+                    <canvas ref={causesPieCanvas} />
                   </div>
-                  <div className="w-[44%] space-y-1.5 text-[11px]">
-                    {donutLabels.map((lbl, i) => {
-                      const pct = donutTotal ? Math.round((donutValues[i] / donutTotal) * 100) : 0;
+                  <div className="w-full sm:w-[42%] space-y-1.5 text-[11px]">
+                    {pieLabels.map((lbl, i) => {
+                      const pct = pieTotal ? Math.round((pieValues[i] / pieTotal) * 100) : 0;
                       return (
                         <div key={lbl} className="flex items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: donutColors[i] }} />
+                            <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: pieColors[i] }} />
                             <span className="text-slate-700 font-medium truncate">{lbl}</span>
                           </div>
                           <span className="font-bold text-slate-900 shrink-0">{pct}%</span>
@@ -1335,10 +1439,10 @@ export default function MedizinElisa600GmaoPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_1.6fr] gap-3">
               <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-2">
-                  <h2 className="text-xs sm:text-sm font-bold text-slate-900">Réparation statique des pannes par composant </h2>
+                  <h2 className="text-xs sm:text-sm font-bold text-slate-900">Réparation statique des pannes par composant</h2>
                   <span className="text-[10px] font-semibold text-slate-400">Top 3 capteurs / composants</span>
                 </div>
                 <div className="flex flex-col gap-2">
@@ -1393,10 +1497,9 @@ export default function MedizinElisa600GmaoPage() {
           </section>
         )}
 
-        {/* VIEW 2: REGISTRE DE PANNES (WITH VISUAL SUMMARY CARDS / SHAPES) */}
+        {/* VIEW 2: REGISTRE DE PANNES */}
         {activeView === 'registre' && (
           <section className="flex flex-col gap-3">
-            {/* SUMMARY SHAPES / CARDS FOR ÉQUIPEMENT & KEY METRICS */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-3.5 flex items-center gap-3 border-b-4 border-b-[#9EC947]">
                 <div className="w-10 h-10 rounded-full bg-lime-100 text-lime-900 flex items-center justify-center shrink-0">
@@ -1444,9 +1547,9 @@ export default function MedizinElisa600GmaoPage() {
                   <Calendar className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Date d&apos;intervention</div>
-                  <div className="text-xs font-extrabold text-slate-900">{panneDate || todayIso}</div>
-                  <div className="text-[10px] text-slate-500">Suivi journalier GMAO</div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Responsable &amp; Date</div>
+                  <div className="text-xs font-extrabold text-slate-900 truncate">{panneResponsable}</div>
+                  <div className="text-[10px] text-slate-500">{panneDate || todayIso}</div>
                 </div>
               </div>
             </div>
@@ -1461,7 +1564,7 @@ export default function MedizinElisa600GmaoPage() {
                   e.preventDefault();
                   const sn = panneEquip || appState.equipements[0]?.sn || '';
                   if (!sn || !panneDesc.trim()) return;
-                  const newId = 'P-' + (100 + appState.pannesActives.length + appState.pannesHistorique.length + 1);
+                  const newId = nextId('P', [...appState.pannesActives.map((x) => x.id), ...appState.pannesHistorique.map((x) => x.id)], 100);
                   updateState((prev) => ({
                     ...prev,
                     equipements: prev.equipements.map((eq) => (eq.sn === sn ? { ...eq, etat: 'En panne' } : eq)),
@@ -1472,6 +1575,7 @@ export default function MedizinElisa600GmaoPage() {
                         date: panneDate || todayIso,
                         cause: panneCause,
                         gravite: panneGravite,
+                        responsable: panneResponsable,
                         desc: panneDesc.trim(),
                         statut: 'En cours',
                       },
@@ -1481,7 +1585,7 @@ export default function MedizinElisa600GmaoPage() {
                   setPanneDesc('');
                   showToast(`Panne ${newId} ajoutée au registre.`);
                 }}
-                className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 items-end"
+                className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-2.5 items-end"
               >
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Équipement elisa 600 *</label>
@@ -1512,6 +1616,54 @@ export default function MedizinElisa600GmaoPage() {
                   </select>
                 </div>
                 <div>
+                  <div className="flex items-center justify-between mb-0.5">
+                    <label className="block text-[11px] font-semibold text-slate-600">Responsable *</label>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddResponsible((v) => !v)}
+                      className="text-[10px] font-bold text-[#4d7c0f] hover:underline"
+                    >
+                      {showAddResponsible ? 'Annuler' : '+ Nouveau'}
+                    </button>
+                  </div>
+                  {!showAddResponsible ? (
+                    <select
+                      aria-label="liste responsible"
+                      value={panneResponsable}
+                      onChange={(e) => setPanneResponsable(e.target.value)}
+                      className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs outline-none focus:border-[#9EC947]"
+                    >
+                      {responsibles.map((resp) => (
+                        <option key={resp} value={resp}>{resp}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="text"
+                        value={newResponsibleName}
+                        onChange={(e) => setNewResponsibleName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddResponsible();
+                          }
+                        }}
+                        placeholder="Nom responsable..."
+                        className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs outline-none focus:border-[#9EC947]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddResponsible}
+                        className="px-2 py-1.5 rounded-md bg-[#9EC947] text-slate-900 text-xs font-extrabold shrink-0"
+                        title="Ajouter à la liste responsible"
+                      >
+                        OK
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Date *</label>
                   <input type="date" required value={panneDate} onChange={(e) => setPanneDate(e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs outline-none focus:border-[#9EC947]" />
                 </div>
@@ -1528,7 +1680,7 @@ export default function MedizinElisa600GmaoPage() {
             </div>
 
             <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
-              <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                 <h2 className="text-xs sm:text-sm font-bold text-slate-900">Pannes suivies (En cours)</h2>
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
                   {appState.pannesActives.length} en cours
@@ -1538,10 +1690,11 @@ export default function MedizinElisa600GmaoPage() {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase text-slate-500">
-                      <th className="py-2 px-2.5">ID</th>
-                      <th className="py-2 px-2.5">Équipement</th>
+                      <th className="py-2 px-2.5">N° Panne</th>
+                      <th className="py-2 px-2.5">N° Série</th>
                       <th className="py-2 px-2.5">Date</th>
                       <th className="py-2 px-2.5">Cause &amp; Symptômes</th>
+                      <th className="py-2 px-2.5">Responsable</th>
                       <th className="py-2 px-2.5">Gravité</th>
                       <th className="py-2 px-2.5 text-right">Actions</th>
                     </tr>
@@ -1549,7 +1702,7 @@ export default function MedizinElisa600GmaoPage() {
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {appState.pannesActives.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-8 text-center text-slate-400">Aucune panne active en cours.</td>
+                        <td colSpan={7} className="py-8 text-center text-slate-400">Aucune panne active en cours.</td>
                       </tr>
                     ) : (
                       appState.pannesActives.map((p) => {
@@ -1567,6 +1720,9 @@ export default function MedizinElisa600GmaoPage() {
                             <td className="py-2 px-2.5">
                               <div className="font-semibold text-slate-800">{p.cause}</div>
                               <div className="text-[11px] text-slate-500">{p.desc}</div>
+                            </td>
+                            <td className="py-2 px-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                              {p.responsable || responsibles[0]}
                             </td>
                             <td className="py-2 px-2.5">
                               <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${gCls}`}>{p.gravite}</span>
@@ -1725,7 +1881,7 @@ export default function MedizinElisa600GmaoPage() {
                           <td className="py-2 px-2.5 text-right">
                             <button
                               type="button"
-                              onClick={() => setPendingDelete({ entityType: 'equipement', id: eq.id, label: `l'équipement ${eq.nom} (${eq.sn})` })}
+                              onClick={() => setPendingDelete({ entityType: 'equipement', id: eq.id, label: `l'équipement ${eq.nom} (${eq.sn}) ainsi que toutes ses pannes, OT et maintenances` })}
                               className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                               title="Supprimer"
                             >
@@ -1877,15 +2033,15 @@ export default function MedizinElisa600GmaoPage() {
                     <input type="date" required value={prevDate} onChange={(e) => setPrevDate(e.target.value)} className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs outline-none" />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Type de kit *</label>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">kit de maintenance*</label>
                     <select value={prevKit} onChange={(e) => setPrevKit(e.target.value)} className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs outline-none">
-                      <option value="Kit 1 an">Kit 1 an (HEPA + O₂ + Membrane)</option>
-                      <option value="Kit 2 ans">Kit 2 ans (Complet + Batterie)</option>
+                      <option value="Kit 1 an">Kit 1 an</option>
+                      <option value="Kit 2 ans">Kit 2 ans</option>
                       <option value="Calibration capteurs">Calibration capteurs</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Technicien *</label>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Responsable *</label>
                     <input type="text" required value={prevTech} onChange={(e) => setPrevTech(e.target.value)} placeholder="Ex: S. Trabelsi" className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs outline-none" />
                   </div>
                   <div>
@@ -1949,7 +2105,7 @@ export default function MedizinElisa600GmaoPage() {
                         <th className="py-1.5 px-2">Équipement</th>
                         <th className="py-1.5 px-2">Date</th>
                         <th className="py-1.5 px-2">Kit utilisé</th>
-                        <th className="py-1.5 px-2">Technicien</th>
+                        <th className="py-1.5 px-2">Responsable</th>
                         <th className="py-1.5 px-2 text-right">Actions</th>
                       </tr>
                     </thead>
@@ -2115,17 +2271,17 @@ export default function MedizinElisa600GmaoPage() {
           </section>
         )}
 
-        {/* VIEW 7: ASSISTANT DE PANNE (ML) */}
+        {/* VIEW 7: ASSISTANT DE PANNE (ML) — LARGE WORKSPACE */}
         {activeView === 'assistant' && (
-          <section className="grid grid-cols-1 lg:grid-cols-[1.38fr_1fr] gap-3">
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col h-[560px]">
+          <section className="grid grid-cols-1 lg:grid-cols-[1.55fr_1.6fr] gap-3">
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col min-h-[820px]">
               <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-[#9EC947] text-slate-900 flex items-center justify-center shrink-0">
-                    <Bot className="w-4 h-4" />
+                  <div className="w-9 h-9 rounded-lg bg-[#9EC947] text-slate-900 flex items-center justify-center shrink-0">
+                    <Bot className="w-5 h-5" />
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-xs sm:text-sm font-bold text-slate-900">Moteur de la Machine</h2>
+                    <h2 className="text-sm sm:text-base font-bold text-slate-900">Moteur de la Machine</h2>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-lime-100 text-lime-900 border border-[#9EC947]">
                       Guide de maintenance
                     </span>
@@ -2141,7 +2297,7 @@ export default function MedizinElisa600GmaoPage() {
                   className="p-1.5 rounded-md border border-slate-200 hover:bg-slate-50 text-slate-500"
                   title="Réinitialiser conversation"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-4 h-4" />
                 </button>
               </div>
 
@@ -2158,24 +2314,24 @@ export default function MedizinElisa600GmaoPage() {
                     key={chip.label}
                     type="button"
                     onClick={() => sendChatPrompt(chip.label)}
-                    className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${chip.cls}`}
+                    className={`text-[11px] font-medium px-2.5 py-1 rounded-full border ${chip.cls}`}
                   >
                     {chip.label}
                   </button>
                 ))}
               </div>
 
-              <div className="flex-1 p-3.5 overflow-y-auto space-y-3 bg-slate-50/40">
+              <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50/40">
                 {messages.map((m) =>
                   m.isUser ? (
                     <div key={m.id} className="flex justify-end">
-                      <div className="max-w-sm rounded-xl rounded-br-sm bg-[#9EC947] text-slate-900 px-3.5 py-2 text-xs font-bold">
+                      <div className="max-w-md rounded-xl rounded-br-sm bg-[#9EC947] text-slate-900 px-3.5 py-2 text-xs font-bold">
                         {m.text}
                       </div>
                     </div>
                   ) : (
                     <div key={m.id} className="flex justify-start">
-                      <div className="w-full rounded-xl rounded-bl-sm bg-white border border-slate-200 p-3 text-xs space-y-2.5">
+                      <div className="w-full rounded-xl rounded-bl-sm bg-white border border-slate-200 p-3.5 text-xs space-y-2.5">
                         {m.text ? (
                           <p className="text-slate-600">{m.text}</p>
                         ) : (
@@ -2217,23 +2373,23 @@ export default function MedizinElisa600GmaoPage() {
                   sendChatPrompt(chatInput);
                   setChatInput('');
                 }}
-                className="p-2.5 border-t border-slate-200 bg-white rounded-b-xl flex items-center gap-2"
+                className="p-3 border-t border-slate-200 bg-white rounded-b-xl flex items-center gap-2"
               >
                 <input
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   placeholder="Décrivez un symptôme (ex: alarme FiO2, capteur pression, kit 1 an)..."
-                  className="flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs outline-none focus:border-[#9EC947]"
+                  className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-xs outline-none focus:border-[#9EC947]"
                 />
-                <button type="submit" className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-md bg-[#9EC947] hover:brightness-95 text-slate-900 text-xs font-extrabold">
+                <button type="submit" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#9EC947] hover:brightness-95 text-slate-900 text-xs font-extrabold">
                   <span>Analyser</span>
                   <Send className="w-3.5 h-3.5" />
                 </button>
               </form>
             </div>
 
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col h-[560px]">
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col min-h-[820px]">
               <div className="flex items-center justify-between gap-2 mb-2.5">
                 <h3 className="text-xs sm:text-sm font-bold text-slate-900">Galerie Visuelle — Kits &amp; Pièces</h3>
                 <div className="inline-flex rounded-md bg-slate-100 p-0.5 text-[11px] font-semibold">
@@ -2249,12 +2405,21 @@ export default function MedizinElisa600GmaoPage() {
                     onClick={() => setGalleryTab('parts')}
                     className={`px-2.5 py-1 rounded ${galleryTab === 'parts' ? 'bg-[#9EC947] text-slate-900 font-bold shadow-xs' : 'text-slate-600'}`}
                   >
-                    Pièces Détachées
+                     Pièces Détachées
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGalleryTab('guides')}
+                    className={`px-2.5 py-1 rounded ${galleryTab === 'guides' ? 'bg-[#9EC947] text-slate-900 font-bold shadow-xs' : 'text-slate-600'}`}
+                  >
+                    Guides de réparation
                   </button>
                 </div>
               </div>
               <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-                {galleryTab === 'kits' ? (
+                {galleryTab === 'guides' ? (
+                  <GuidesPanel />
+                ) : galleryTab === 'kits' ? (
                   <>
                     {[
                       { title: 'Kit Maintenance 1 an', prompt: 'Kit maintenance préventive 1 an', desc: 'Filtre HEPA, filtre air, cellule O₂, membrane expiratoire, joints.', svgKind: 'kit1an' as const },
@@ -2297,8 +2462,7 @@ export default function MedizinElisa600GmaoPage() {
           </section>
         )}
       </main>
-
-      {/* UNIVERSAL DELETE MODAL */}
+{/* UNIVERSAL DELETE MODAL */}
       {pendingDelete && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
@@ -2437,7 +2601,7 @@ export default function MedizinElisa600GmaoPage() {
                 e.preventDefault();
                 const sn = otEquip || appState.equipements[0]?.sn || '';
                 if (!sn || !otTitre.trim() || !otTech.trim()) return;
-                const newId = 'OT-' + (300 + appState.ordresTravail.length + 1);
+                const newId = nextId('OT', appState.ordresTravail.map((x) => x.id), 300);
                 updateState((prev) => ({
                   ...prev,
                   ordresTravail: [
