@@ -1909,10 +1909,10 @@ export default function MedizinElisa600GmaoPage() {
                 Équipement dédié : Löwenstein Medical ELISA 600
               </div>
               <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight uppercase drop-shadow-sm">
-                GMAO &amp; Guide de Réparation — ELISA 600
+                DASHBOARD MAINTENANCE — ELISA 600
               </h1>
               <p className="mt-1 text-xs sm:text-sm italic text-white/95 max-w-2xl">
-                « Pilotez la maintenance, suivez les pannes et diagnostiquez chaque code d&apos;erreur en quelques secondes. »
+                «Pilotez la maintenance, suivez les pannes et diagnostiquez chaque code d&apos;erreur en quelques secondes»
               </p>
             </div>
 
@@ -2000,7 +2000,7 @@ export default function MedizinElisa600GmaoPage() {
                   Accueil — Système de Maintenance ELISA 600
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Suivez en temps réel l&apos;état du parc <strong>Löwenstein Medical ELISA 600</strong>, déclarez et clôturez les pannes, planifiez vos maintenances préventives et interrogez les <strong>{ERROR_CODE_GUIDES.length} codes d&apos;erreur</strong> dans le Guide de réparation.
+                  Suivez l&apos;état du parc <strong>ELISA 600</strong>, déclarez et clôturez les pannes, planifiez la maintenance préventive et consultez les <strong>{ERROR_CODE_GUIDES.length} codes d&apos;erreur</strong> du Guide de réparation.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2 shrink-0">
